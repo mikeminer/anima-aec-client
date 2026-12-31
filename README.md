@@ -214,6 +214,8 @@ Caratteristiche di sicurezza dell'app:
 - Certificato della regia verificato contro la CA attesa (pinning).
 - Navigazione bloccata verso qualsiasi sito diverso dalla regia e dal login di Tailscale; Electron in modalità isolata (contextIsolation, sandbox, niente Node nei contenuti remoti).
 - Non richiede diritti di amministratore, non installa driver o servizi.
+- Pulsante **Diagnostica** (stato del nodo, IP, DNS, prova TCP, impronte del certificato, ultimo errore, *Copia diagnostica*) e log in `%TEMP%\anima-aec.log`, senza segreti.
+- Se `regia-root.cer` non è presente, dopo la connessione l'app scarica la CA dalla regia (`/MeshServerRootCert.cer`) e la accetta solo se l'impronta coincide con `caThumbprintSha1`.
 
 ---
 
@@ -258,10 +260,10 @@ Limite importante: il firmware AMT **non può usare Tailscale**. Per la gestione
 
 ## Verifica del file (SHA-256)
 
-v1.0.0:
+v1.0.1:
 
 ```
-af7e94ea169cd0f84f7b69a10c493882d1068345f3a5e34c98bf20e134f56d52  ANIMA-AEC-portable.exe
+8d8beb65e9be92c661dc1f72e09c44f3cf3c536ca83765882641f2d3f22c0680  ANIMA-AEC-portable.exe
 ```
 
 In PowerShell:
