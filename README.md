@@ -2,9 +2,17 @@
 
 **ANIMA Industrie Cibernetiche S.r.l.s.**
 
-ANIMA AEC è un sistema di controllo remoto sicuro per PC Windows (in particolare PC Intel vPro), costruito su **Tailscale** (rete privata cifrata, zero-trust) e **MeshCentral** (console di gestione open source). ANIMA AEC Client è l'app **portable** per Windows che permette di entrare nel sistema da qualsiasi PC, anche senza Tailscale installato e senza diritti di amministratore: basta una chiavetta USB.
+ANIMA AEC è un sistema di controllo remoto sicuro per PC Windows (in particolare PC Intel vPro), costruito su **Tailscale** (rete privata cifrata, zero-trust) e **MeshCentral** (console di gestione open source). ANIMA AEC Client è l'app **portable** per Windows, macOS e Ubuntu che permette di entrare nel sistema da qualsiasi PC, anche senza Tailscale installato e senza diritti di amministratore: basta una chiavetta USB.
 
-- [Scarica ANIMA-AEC-portable.exe](https://github.com/mikeminer/anima-aec-client/releases/latest/download/ANIMA-AEC-portable.exe)
+Download (ultima versione):
+
+| Sistema | File |
+|---|---|
+| Windows 10/11 (x64) | [ANIMA-AEC-portable.exe](https://github.com/mikeminer/anima-aec-client/releases/latest/download/ANIMA-AEC-portable.exe) |
+| macOS Apple Silicon (M1/M2/M3/M4) | [ANIMA-AEC-macOS-arm64.zip](https://github.com/mikeminer/anima-aec-client/releases/latest/download/ANIMA-AEC-macOS-arm64.zip) |
+| macOS Intel | [ANIMA-AEC-macOS-x64.zip](https://github.com/mikeminer/anima-aec-client/releases/latest/download/ANIMA-AEC-macOS-x64.zip) |
+| Ubuntu / Linux (x64) | [ANIMA-AEC-linux-x64.AppImage](https://github.com/mikeminer/anima-aec-client/releases/latest/download/ANIMA-AEC-linux-x64.AppImage) |
+
 - Sito: [anima.industriecibernetiche.it](https://anima.industriecibernetiche.it/)
 
 ---
@@ -191,7 +199,7 @@ Nella [policy di accesso](https://login.tailscale.com/admin/acls) puoi fare in m
 
 ## Usare ANIMA AEC Client dalla chiavetta
 
-1. [Scarica ANIMA-AEC-portable.exe](https://github.com/mikeminer/anima-aec-client/releases/latest/download/ANIMA-AEC-portable.exe) e copialo su una chiavetta USB.
+1. Scarica il file per il tuo sistema (tabella in alto) e copialo su una chiavetta USB.
 2. (Opzionale) Accanto all'eseguibile metti un `config.json` con l'indirizzo della tua regia e l'impronta SHA-1 della sua CA:
 
    ```json
@@ -202,7 +210,10 @@ Nella [policy di accesso](https://login.tailscale.com/admin/acls) puoi fare in m
    ```
 
    In alternativa metti accanto all'exe il file `regia-root.cer` esportato dalla regia.
-3. Su un PC qualsiasi avvia l'exe. Al primo avvio Windows SmartScreen può mostrare *Windows ha protetto il PC*: clicca *Ulteriori informazioni* → *Esegui comunque* (il file non è firmato digitalmente: verifica sempre l'impronta SHA-256 qui sotto).
+3. Avvia l'app (i file non sono firmati: verifica sempre l'impronta SHA-256 in fondo):
+   - **Windows:** avvia l'exe. Se SmartScreen mostra *Windows ha protetto il PC*, clicca *Ulteriori informazioni* → *Esegui comunque*. Log: `%TEMP%\anima-aec.log`.
+   - **macOS:** estrai lo zip (Apple Silicon: `arm64`, Intel: `x64`) e tieni `ANIMA AEC.app`, `config.json` ed eventualmente `regia-root.cer` nella stessa cartella. L'app non è notarizzata: al primo avvio clic destro sull'app → *Apri*, oppure dal Terminale nella cartella: `xattr -dr com.apple.quarantine "ANIMA AEC.app"`. Log: `$TMPDIR/anima-aec.log`.
+   - **Ubuntu:** `chmod +x ANIMA-AEC-linux-x64.AppImage` e avvialo. Su Ubuntu 22.04/24.04 spesso manca `libfuse2`: senza permessi di amministratore usa `APPIMAGE_EXTRACT_AND_RUN=1 ./ANIMA-AEC-linux-x64.AppImage`, oppure installa `libfuse2`. Log: `/tmp/anima-aec.log`.
 4. Premi **Connetti**, accedi a Tailscale nel browser con il tuo account.
 5. Si apre la regia: entra con il tuo utente MeshCentral e la verifica in due passaggi.
 6. Alla chiusura il nodo Tailscale "effimero" viene rimosso e i dati temporanei cancellati: sul PC e sulla chiavetta non resta alcuna chiave. Se perdi la chiavetta, nessuno può entrare senza le tue credenziali.
@@ -260,17 +271,18 @@ Limite importante: il firmware AMT **non può usare Tailscale**. Per la gestione
 
 ## Verifica del file (SHA-256)
 
-v1.0.1:
+v1.1.0:
 
 ```
-8d8beb65e9be92c661dc1f72e09c44f3cf3c536ca83765882641f2d3f22c0680  ANIMA-AEC-portable.exe
+ef7cda7999223b8da9844ba66bc0ed98eca6343e9c1c89c3e4732f83e9036b2d  ANIMA-AEC-portable.exe
+e7b43283fb56397b3b02ef896c81eb3290b8713632ef1ea9085b1e1be0a5efd0  ANIMA-AEC-macOS-arm64.zip
+84d00daca8402e9094edc3aacea39e28a1dccbda24aa681cc835329e21d46e46  ANIMA-AEC-macOS-x64.zip
+8879b81d0ecc126c6eccc06fba3cfaa40631fc9e3ffb4da5d844fe3d24f7cd5a  ANIMA-AEC-linux-x64.AppImage
 ```
 
-In PowerShell:
-
-```powershell
-Get-FileHash .\ANIMA-AEC-portable.exe -Algorithm SHA256
-```
+- Windows (PowerShell): `Get-FileHash .\ANIMA-AEC-portable.exe -Algorithm SHA256`
+- macOS: `shasum -a 256 ANIMA-AEC-macOS-arm64.zip`
+- Ubuntu: `sha256sum ANIMA-AEC-linux-x64.AppImage`
 
 ---
 
