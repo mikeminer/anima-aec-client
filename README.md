@@ -24,10 +24,11 @@ Download (ultima versione):
 3. [Requisiti](#requisiti)
 4. [Guida: costruire il sistema passo per passo](#guida-costruire-il-sistema-passo-per-passo)
 5. [Usare ANIMA AEC Client dalla chiavetta](#usare-anima-aec-client-dalla-chiavetta)
-6. [Intel AMT (gestione a PC spento) – opzionale](#intel-amt-gestione-a-pc-spento--opzionale)
-7. [Checklist di sicurezza](#checklist-di-sicurezza)
-8. [Domande frequenti](#domande-frequenti)
-9. [Verifica del file (SHA-256)](#verifica-del-file-sha-256)
+6. [Tailscale senza toccare l'IP pubblico: PC con IP statico e split tunnel](#tailscale-senza-toccare-lip-pubblico-pc-con-ip-statico-e-split-tunnel)
+7. [Intel AMT (gestione a PC spento) – opzionale](#intel-amt-gestione-a-pc-spento--opzionale)
+8. [Checklist di sicurezza](#checklist-di-sicurezza)
+9. [Domande frequenti](#domande-frequenti)
+10. [Verifica del file (SHA-256)](#verifica-del-file-sha-256)
 
 ---
 
@@ -227,6 +228,256 @@ Caratteristiche di sicurezza dell'app:
 - Non richiede diritti di amministratore, non installa driver o servizi.
 - Pulsante **Diagnostica** (stato del nodo, IP, DNS, prova TCP, impronte del certificato, ultimo errore, *Copia diagnostica*) e log in `%TEMP%\anima-aec.log`, senza segreti.
 - Se `regia-root.cer` non è presente, dopo la connessione l'app scarica la CA dalla regia (`/MeshServerRootCert.cer`) e la accetta solo se l'impronta coincide con `caThumbprintSha1`.
+
+---
+
+## Tailscale senza toccare l'IP pubblico: PC con IP statico e split tunnel
+
+### Il problema
+
+Immagina un PC che esce su internet sempre con lo stesso **indirizzo IP pubblico statico**, per esempio `203.0.113.10`. Alcuni servizi esterni (banche, gestionali, firewall di clienti, API) accettano connessioni **solo** da indirizzi inseriti in un elenco autorizzato (*whitelist* o *allowlist*). Se il PC si presenta con un IP diverso, il servizio rifiuta la connessione.
+
+Molte VPN tradizionali fanno passare tutto il traffico internet nel loro tunnel e quindi cambiano l'IP pubblico. Tailscale, per impostazione predefinita, **non funziona così**: quando lo avvii aggiunge soltanto i percorsi verso i dispositivi della tua rete privata. Il traffico verso tutti gli altri siti e servizi continua a uscire dalla connessione normale, con lo stesso IP statico.
+
+Due indirizzi da non confondere:
+
+- **IP pubblico** (es. `203.0.113.10`): è quello che vedono i servizi su internet. Di solito il provider lo assegna al router, oppure direttamente al PC.
+- **IP Tailscale** (es. `100.x.y.z`): esiste solo all'interno della tua rete privata Tailscale, chiamata *tailnet*. I servizi esterni che raggiungi direttamente non lo vedono.
+
+### Come Tailscale instrada il traffico di default
+
+Tailscale usa di default il cosiddetto **split tunnel**: solo una parte del traffico passa nella VPN. Il sistema operativo sceglie il percorso in base alla destinazione.
+
+- Passa nel tunnel cifrato **WireGuard** solo il traffico verso la tailnet:
+  - indirizzi IPv4 Tailscale: `100.64.0.0/10`, cioè da `100.64.0.0` a `100.127.255.255`;
+  - indirizzi IPv6 Tailscale: `fd7a:115c:a1e0::/48`;
+  - nomi **MagicDNS** dei tuoi dispositivi, come `mio-pc.tailXXXXX.ts.net`, che vengono tradotti in questi indirizzi.
+- Tutto il resto usa la connessione normale e conserva l'IP statico: siti web, servizi esterni, stampanti e altri dispositivi della rete locale.
+
+```mermaid
+flowchart LR
+    PC["PC con IP pubblico statico<br/>203.0.113.10"] --> D{"Qual è la destinazione?"}
+    D -->|"100.64.0.0/10, fd7a:115c:a1e0::/48<br/>oppure *.ts.net"| TS["Tunnel WireGuard"]
+    TS --> TN["Rete privata Tailscale<br/>es. mio-pc.tailXXXXX.ts.net"]
+    D -->|"Qualsiasi altro sito o servizio"| NET["Connessione normale"]
+    NET --> EXT["Servizi esterni:<br/>vedono 203.0.113.10"]
+```
+
+Questo vale finché non selezioni un **exit node**. Un exit node è un dispositivo della tailnet usato come uscita verso internet: quando lo attivi, tutto il traffico internet passa da lì e i servizi esterni vedono l'IP pubblico dell'exit node. Senza exit node, l'IP pubblico non cambia. Anche i pacchetti cifrati di Tailscale, del resto, viaggiano sulla tua connessione internet normale.
+
+### Checklist: Tailscale installato sul PC con IP statico
+
+Su Windows il menu si apre dall'icona di Tailscale nell'area di notifica, in basso a destra vicino all'orologio (a volte è nascosta sotto la freccia delle icone nascoste). Le diciture possono cambiare leggermente tra una versione e l'altra. I comandi alternativi si possono eseguire da Prompt dei comandi o da PowerShell; su Linux anteponi `sudo` ai comandi `tailscale set`.
+
+1. **Nessun exit node (il controllo più importante).**
+   - **Windows, interfaccia grafica:** apri il menu Tailscale → *Exit node* (o *Use exit node*) → **None**. Se nel menu non compare la voce, probabilmente nella tua rete non ci sono exit node disponibili.
+   - **macOS:** menu Tailscale nella barra in alto → *Exit Nodes* → **None**.
+   - **Riga di comando:**
+
+     ```shell
+     tailscale set --exit-node=
+     ```
+
+   - Disattiva anche *Run exit node*, se è attivo su questo PC. Questa voce è diversa: permette ad **altri** dispositivi di uscire su internet attraverso il tuo PC. Non cambia l'IP visto dai servizi quando è questo PC a contattarli, ma su un PC con IP autorizzato è meglio non permetterlo senza un motivo preciso.
+   - L'opzione **"Allow LAN access"** (*Allow local network access* su Windows) riguarda **solo** chi usa un exit node. Con un exit node attivo, per impostazione predefinita anche la rete locale (stampante, NAS) diventa irraggiungibile; questa opzione crea un'eccezione soltanto per la rete locale, mentre il resto di internet continua a passare dall'exit node. **Non** ripristina quindi l'IP statico verso i servizi esterni. Senza exit node non ha effetto: la rete locale funziona già normalmente.
+
+2. **Non accettare le subnet pubblicate da altri dispositivi.** Un dispositivo Tailscale può fare da *subnet router*, cioè annunciare agli altri una rete raggiungibile attraverso di lui, per esempio `192.168.1.0/24` o `10.0.0.0/8`. Se il tuo PC accetta queste rotte e la subnet coincide con una rete che usi tu, parte del traffico locale o diretto a un'altra VPN può finire nel tunnel Tailscale. I client grafici di **Windows e macOS accettano queste rotte per impostazione predefinita**, mentre **Linux no**.
+   - **Windows e macOS, interfaccia grafica:** nelle preferenze/impostazioni del menu Tailscale togli la spunta a **Use Tailscale subnets**.
+   - **Riga di comando:**
+
+     ```shell
+     tailscale set --accept-routes=false
+     ```
+
+   - Conseguenza: non raggiungerai più i dispositivi accessibili solo tramite un subnet router. I dispositivi su cui è installato Tailscale, compresa la regia, restano raggiungibili.
+
+3. **DNS (facoltativo).** Il DNS traduce i nomi in indirizzi IP. Con MagicDNS attivo, Tailscale gestisce i nomi della tua rete privata e, di norma, lascia ai DNS abituali gli altri nomi. Cambiare DNS non cambia di per sé l'IP pubblico. Se però vuoi che Tailscale non modifichi affatto il DNS del sistema, oppure hai conflitti con i DNS aziendali:
+   - **Windows e macOS, interfaccia grafica:** nelle preferenze/impostazioni del menu Tailscale togli la spunta a **Use Tailscale DNS settings**.
+   - **Riga di comando:**
+
+     ```shell
+     tailscale set --accept-dns=false
+     ```
+
+   - Compromesso: i nomi MagicDNS smettono di funzionare nei programmi del PC. Devi usare l'indirizzo IP Tailscale del dispositivo, che puoi leggere con `tailscale status` o `tailscale ip -4 mio-pc`. Nota che la regia ANIMA AEC viene normalmente aperta con il suo nome `https://mio-pc.tailXXXXX.ts.net/`. Per riattivare MagicDNS: `tailscale set --accept-dns=true`.
+
+Le due impostazioni principali, in un solo comando:
+
+```shell
+tailscale set --exit-node= --accept-routes=false
+```
+
+Per controllare le impostazioni attuali usa `tailscale get` (aggiungi `sudo` su Linux se serve). Preferisci `tailscale set`, che modifica solo le opzioni indicate.
+
+### Cosa controllare nella console di amministrazione Tailscale
+
+Nella [console di Tailscale](https://login.tailscale.com/admin/machines):
+
+- **Non imporre un exit node con una policy.** Le policy di sistema distribuite con MDM o criteri di gruppo possono forzare un exit node sempre attivo (impostazione `ExitNodeID`). Non applicarle al PC con IP statico. Su quel PC, `tailscale syspolicy list` mostra le policy di sistema attive.
+- **Approva solo ciò che serve.** Un dispositivo può diventare exit node o subnet router solo dopo l'approvazione di un amministratore (o tramite una regola automatica `autoApprovers`). Non approvare exit node o subnet inutili, e non configurare questo PC come exit node. Controlla anche gli eventuali *app connector*, che possono instradare attraverso Tailscale il traffico verso specifici domini.
+- **Usa ACL o grants** nella [policy di accesso](https://login.tailscale.com/admin/acls) per limitare chi può raggiungere cosa. Per esempio, concedi al PC con IP statico l'accesso alla sola regia sulla porta TCP 443 e concedi l'uso degli exit node (destinazione `autogroup:internet`) solo agli utenti che ne hanno bisogno. Le ACL regolano l'accesso dentro Tailscale: non modificano l'IP pubblico con cui il PC raggiunge direttamente internet.
+- **DNS:** nella pagina **DNS**, lascia disattivato *Override DNS servers* se vuoi che gli altri nomi continuino a usare i DNS abituali del PC. Se ti serve un DNS particolare solo per un dominio, usa un DNS limitato a quel dominio (*split DNS*).
+
+### Verificare che l'IP pubblico non cambi
+
+**1. Confronta l'IP pubblico con Tailscale acceso e spento.**
+
+```shell
+curl ifconfig.me
+```
+
+In Windows PowerShell 5.1 `curl` è un altro nome per `Invoke-WebRequest`. Usa quindi:
+
+```powershell
+(Invoke-WebRequest -UseBasicParsing ifconfig.me).Content
+```
+
+Oppure usa `curl.exe ifconfig.me`. Se il servizio esterno autorizza un indirizzo IPv4, prova in particolare con `curl -4 ifconfig.me` (`curl.exe -4 ifconfig.me` in PowerShell): se il PC usa IPv6, un sito può mostrare l'indirizzo IPv6 della tua connessione, che è normale e non dipende da Tailscale.
+
+Procedura:
+
+1. Con Tailscale acceso, esegui il comando e annota l'indirizzo.
+2. Disconnetti Tailscale dal menu con **Disconnect**, oppure con `tailscale down`, e ripeti il comando. I due risultati devono coincidere con il tuo IP statico.
+3. Riconnetti Tailscale dal menu con **Connect**, oppure con `tailscale up`.
+
+Se stai usando proprio Tailscale per controllare quel PC da remoto, disconnettendolo perdi il collegamento: fai questa prova davanti al PC. Se usi solo ANIMA AEC Client, confronta il risultato con l'app chiusa e con l'app connessa.
+
+**2. Controlla lo stato di Tailscale.**
+
+```shell
+tailscale status
+tailscale netcheck
+```
+
+- `tailscale status` elenca i dispositivi della tailnet con i loro indirizzi `100.x` e il tipo di connessione (diretta o tramite relay), ed eventuali exit node.
+- `tailscale netcheck` mostra le condizioni della rete fisica: se UDP funziona, gli IP pubblici rilevati e il server relay più vicino. L'indirizzo IPv4 riportato dovrebbe corrispondere all'IP della tua connessione normale. La prova decisiva resta comunque il confronto con `ifconfig.me`.
+
+**3. Controlla la tabella di routing.**
+
+Windows:
+
+```cmd
+route print
+```
+
+Oppure, in PowerShell, per vedere solo le rotte dell'interfaccia Tailscale:
+
+```powershell
+Get-NetRoute -InterfaceAlias Tailscale | Format-Table DestinationPrefix, NextHop, InterfaceAlias
+```
+
+Linux:
+
+```shell
+ip route
+ip route show table 52
+ip -6 route show table 52
+```
+
+Su Linux `ip route` mostra la tabella principale, dove la riga `default` deve continuare a passare dalla normale scheda Ethernet o Wi-Fi. Tailscale mette le proprie rotte in una tabella separata, la **52**: è normale che non compaiano nel semplice `ip route`.
+
+macOS (con l'app grafica, l'interfaccia di solito si chiama `utun` seguito da un numero):
+
+```shell
+netstat -rn
+```
+
+Cosa ti aspetti di vedere: sull'interfaccia Tailscale solo indirizzi del tuo stesso PC e degli altri dispositivi Tailscale (`100.64.0.0/10` e `fd7a:115c:a1e0::/48`, spesso come rotte separate per ciascun dispositivo). La rotta predefinita verso internet (`0.0.0.0` con maschera `0.0.0.0`, oppure `default`) deve restare sulla scheda di rete normale. Una rotta generica verso internet sull'interfaccia Tailscale indica di solito un exit node attivo; altre reti private, come `192.168.x.x` o `10.x.x.x`, indicano subnet accettate.
+
+### VPN limitata a una sola applicazione: ANIMA AEC Client
+
+Su un PC con IP statico la soluzione più semplice è **usare solo ANIMA AEC Client portable, senza installare Tailscale**.
+
+L'app integra un proprio nodo Tailscale tramite la libreria `tsnet`:
+
+- Il nodo è **effimero**: di default viene creato all'avvio e rimosso alla chiusura.
+- Funziona in **userspace**, cioè interamente dentro un processo dell'app. Non crea una scheda di rete e non installa driver o servizi.
+- Apre un **proxy SOCKS** interno in ascolto solo sull'indirizzo di loopback `127.0.0.1`, che non è raggiungibile dalla rete. Lo usa soltanto la sessione dedicata della finestra Electron dell'app, e solo per raggiungere la regia.
+- **Non modifica le rotte di sistema, le impostazioni proxy del sistema né il DNS**, e non richiede diritti di amministratore.
+- **Non usa mai un exit node.**
+
+```mermaid
+flowchart LR
+    W["Finestra di ANIMA AEC Client"] --> P["Proxy SOCKS interno<br/>127.0.0.1"]
+    P --> T["Nodo tsnet effimero<br/>(userspace)"]
+    T -->|"WireGuard"| R["Regia ANIMA AEC<br/>mio-pc.tailXXXXX.ts.net"]
+    B["Browser e altre app del PC"] --> N["Connessione normale"]
+    N --> E["Servizi esterni:<br/>vedono l'IP statico"]
+```
+
+In pratica solo la finestra di ANIMA AEC Client raggiunge la regia. Se apri lo stesso indirizzo in Chrome, Edge o Firefox non la raggiungerai. Il browser usato per il login a Tailscale, gli altri programmi e i servizi esterni continuano a usare la connessione normale e l'IP statico. Questo garantisce il massimo isolamento solo se sul PC non è attivo anche un altro client VPN a livello di sistema: ANIMA AEC Client non disattiva eventuali altre VPN già presenti.
+
+### Alternativa per altre applicazioni: Tailscale userspace come proxy (Linux e macOS)
+
+Se vuoi far usare la tailnet a un altro singolo programma, su Linux o macOS puoi avviare la versione open source di `tailscaled` in modalità userspace. Non crea interfacce di rete: offre un proxy **SOCKS5** e un proxy **HTTP**, che nello stesso esempio condividono la porta `1055`. Su macOS questa modalità richiede il `tailscaled` open source (per esempio quello installato con `brew install tailscale`), non l'app grafica del Mac App Store o la versione autonoma.
+
+```shell
+sudo tailscaled --tun=userspace-networking --socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1055 &
+sudo tailscale up
+sudo tailscale set --exit-node= --accept-routes=false
+```
+
+Il simbolo `&` avvia `tailscaled` lasciando disponibile il terminale. Attendi un momento prima di eseguire `tailscale up` e completa il login.
+
+Se sul computer è già in esecuzione il servizio Tailscale normale, fermalo prima oppure avvia un'istanza separata, senza diritti di amministratore, con stato e socket propri:
+
+```shell
+mkdir -p "$HOME/.tailscale-userspace"
+tailscaled --tun=userspace-networking --state="$HOME/.tailscale-userspace/tailscaled.state" --socket="$HOME/.tailscale-userspace/tailscaled.sock" --socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1055
+```
+
+Lascia aperto quel terminale e, in un secondo terminale, indica sempre lo stesso socket ai comandi del client:
+
+```shell
+tailscale --socket="$HOME/.tailscale-userspace/tailscaled.sock" up
+tailscale --socket="$HOME/.tailscale-userspace/tailscaled.sock" set --exit-node= --accept-routes=false
+tailscale --socket="$HOME/.tailscale-userspace/tailscaled.sock" status
+```
+
+Il file di stato conserva il login anche dopo la chiusura. Prima di fermare il processo, usa `tailscale logout` (con `sudo` o `--socket=...`, come sopra) per uscire dall'account.
+
+**Firefox con un profilo dedicato.** Avvia Firefox con `firefox -P` e crea un nuovo profilo. Poi, nel profilo dedicato:
+
+1. Apri *Impostazioni* → *Generale* → *Impostazioni di rete* → *Impostazioni*.
+2. Scegli **Configurazione manuale dei proxy**.
+3. In *Host SOCKS* inserisci `127.0.0.1` e in *Porta* `1055`; seleziona **SOCKS v5**.
+4. Spunta **Proxy DNS quando si usa SOCKS v5** (*Proxy DNS when using SOCKS v5*), così anche i nomi `*.ts.net` vengono risolti attraverso il proxy.
+5. Lascia vuoti gli altri campi proxy e conferma.
+
+**Chromium con un profilo dedicato.** La cartella separata è necessaria: se apri Chromium mentre è già in esecuzione con il profilo abituale, la nuova finestra può ignorare le opzioni del proxy.
+
+```shell
+chromium --proxy-server=socks5://localhost:1055 --user-data-dir="$HOME/.config/chromium-tailscale"
+```
+
+Su Ubuntu il comando può chiamarsi `chromium-browser` o `google-chrome`; su macOS puoi usare `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` con le stesse opzioni.
+
+**Programmi da terminale.** Per esempio:
+
+```shell
+curl --socks5-hostname localhost:1055 https://mio-pc.tailXXXXX.ts.net/
+```
+
+Dedica questo profilo **solo alle risorse della tailnet** e usa il browser normale per i servizi esterni che controllano l'IP. Non impostare il proxy nelle impostazioni generali del sistema, altrimenti lo useranno anche altre applicazioni. Con la modalità userspace il normale comando `ping` verso la tailnet non funziona: usa `tailscale ping`.
+
+**Windows:** il client ufficiale Tailscale crea una scheda di rete virtuale (TUN) e agisce su tutto il sistema. Su Windows, per limitare la VPN a una sola applicazione, usa **ANIMA AEC Client portable**.
+
+### Confronto tra le opzioni
+
+| Opzione | Cambia l'IP pubblico? | Diritti di amministratore | Quali app vedono la tailnet |
+|---|---|---|---|
+| Client Tailscale completo **senza** exit node | **No** | Sì, per l'installazione | Tutte le app del PC |
+| Client Tailscale completo **con** exit node | **Sì**: i servizi esterni vedono l'IP dell'exit node | Sì, per l'installazione | Tutte le app del PC; anche il traffico internet passa dall'exit node |
+| **ANIMA AEC Client** portable | **No** | **No** | Solo la finestra dell'app, e solo verso la regia |
+| Tailscale userspace con proxy SOCKS5 (Linux, macOS) | **No**, senza exit node | Non necessari se avviato con stato e socket propri; possono servire per installare i pacchetti | Solo le app o i profili browser configurati per usare il proxy |
+
+### Domande frequenti su IP statico e routing
+
+**Il servizio esterno vede un IP diverso quando uso Tailscale?** No, se non usi un exit node. Il servizio continua a vedere il tuo IP pubblico statico. Se invece il servizio rifiuta comunque la connessione, controlla exit node, subnet e altre VPN, e verifica che il PC usi lo stesso tipo di indirizzo autorizzato (IPv4 o IPv6).
+
+**MagicDNS può entrare in conflitto con i DNS aziendali o locali?** Sì, in alcuni casi. Un nome breve come `server` può esistere sia nella rete locale sia nella tailnet, e alcuni servizi DNS di Linux possono sovrapporsi nella gestione di `/etc/resolv.conf`. Prova prima a usare il nome completo, per esempio `mio-pc.tailXXXXX.ts.net`, e controlla nella console Tailscale le opzioni DNS e *Override DNS servers*. Se il problema resta, usa `tailscale set --accept-dns=false` oppure ANIMA AEC Client, che non tocca il DNS di sistema.
+
+**Tailscale può convivere con una VPN aziendale?** A volte sì, ma non è garantito. Tailscale instrada solo una piccola parte del traffico, ma molte VPN aziendali bloccano altro traffico, impongono i propri DNS o consentono una sola VPN alla volta. I conflitti sono più probabili se anche l'altra VPN usa indirizzi `100.64.0.0/10`, oppure se attivi un exit node. ANIMA AEC Client e la modalità userspace evitano di creare un'altra interfaccia VPN e spesso aggirano il conflitto, ma non possono superare un blocco imposto dal firewall aziendale. Segui le regole dell'amministratore IT.
 
 ---
 
